@@ -1,0 +1,2029 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ORDIS // KERR SINGULARITY TERMINAL</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+  :root {
+    --void-bg: #030305;
+    --glass-panel: rgba(10, 15, 20, 0.75);
+    --border-dim: rgba(255, 255, 255, 0.1);
+    --border-lit: rgba(0, 243, 255, 0.5);
+    --cyan: #00f3ff;
+    --cyan-dim: rgba(0, 243, 255, 0.2);
+    --magenta: #ff0055;
+    --text-main: #c0c5ce;
+    --text-bright: #ffffff;
+    --font-tech: "Courier New", Courier, monospace;
+    --font-ui: system-ui, -apple-system, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #000;
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    overflow: hidden;
+    touch-action: none;
+    height: 100%;
+  }
+
+  /* 2D Canvas for Slice Mode */
+  #field-canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+    z-index: 1;
+    background: radial-gradient(circle at center, #1a1a2e 0%, #000000 70%);
+  }
+
+  /* WebGL Canvas for Raytrace Mode - Initially Hidden */
+  #gl-canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+    z-index: 2; /* Sits above 2D canvas when active */
+    background: #000;
+    opacity: 0;
+    transition: opacity 0.5s ease;
+    pointer-events: none; /* Let clicks pass through if needed, but we handle inputs globally */
+  }
+
+  /* --- HUD CONTAINER --- */
+  #hud-root {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 1rem;
+  }
+
+  /* --- MAIN PANEL DESIGN --- */
+  .hud-panel {
+    pointer-events: auto;
+    background: var(--glass-panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border-dim);
+    border-left: 2px solid var(--cyan);
+    padding: 1rem;
+    width: 100%;
+    max-width: 360px;
+    max-height: 85vh;
+    overflow-y: auto;
+    
+    clip-path: polygon(
+      0 0, 
+      100% 0, 
+      100% calc(100% - 15px), 
+      calc(100% - 15px) 100%, 
+      0 100%
+    );
+    
+    transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease;
+    transform-origin: top left;
+  }
+
+  .hud-panel::-webkit-scrollbar { width: 4px; }
+  .hud-panel::-webkit-scrollbar-track { background: rgba(0,0,0,0.3); }
+  .hud-panel::-webkit-scrollbar-thumb { background: var(--cyan); }
+
+  /* --- TYPOGRAPHY --- */
+  .hud-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 1px solid var(--border-dim);
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.8rem;
+  }
+
+  .hud-title {
+    font-family: var(--font-tech);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    text-shadow: 0 0 10px var(--cyan-dim);
+  }
+
+  .hud-sub {
+    font-size: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    opacity: 0.6;
+    margin-top: 2px;
+  }
+
+  .section-title {
+    font-family: var(--font-tech);
+    font-size: 0.65rem;
+    color: var(--text-bright);
+    background: linear-gradient(90deg, var(--border-dim) 0%, transparent 100%);
+    padding: 2px 6px;
+    margin: 1rem 0 0.5rem;
+    border-left: 2px solid var(--magenta);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+
+  /* --- CHIPS --- */
+  .chips {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .chip {
+    font-size: 0.65rem;
+    font-family: var(--font-tech);
+    padding: 0.4rem 0.5rem;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border-dim);
+    color: var(--cyan);
+    cursor: pointer;
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: all 0.2s;
+    user-select: none;
+  }
+
+  .chip:hover { background: rgba(0, 243, 255, 0.1); }
+  
+  .chip span.dot {
+    width: 6px;
+    height: 6px;
+    background: var(--cyan);
+    box-shadow: 0 0 6px var(--cyan);
+  }
+
+  .chip.off {
+    border-color: rgba(255, 0, 85, 0.3);
+    color: #666;
+  }
+  .chip.off span.dot {
+    background: #444;
+    box-shadow: none;
+  }
+  
+  /* --- SLIDERS --- */
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    margin-bottom: 0.6rem;
+  }
+
+  .slider-row label {
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    width: 30%;
+    color: var(--text-main);
+  }
+
+  .slider-row span.val {
+    font-family: var(--font-tech);
+    font-size: 0.75rem;
+    color: var(--cyan);
+    width: 15%;
+    text-align: right;
+  }
+
+  input[type=range] {
+    -webkit-appearance: none;
+    width: 100%;
+    background: transparent;
+  }
+  input[type=range]:focus { outline: none; }
+  input[type=range]::-webkit-slider-runnable-track {
+    width: 100%;
+    height: 2px;
+    cursor: pointer;
+    background: var(--border-dim);
+    border-radius: 0;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    height: 12px;
+    width: 6px;
+    border-radius: 0;
+    background: var(--cyan);
+    cursor: pointer;
+    -webkit-appearance: none;
+    margin-top: -5px;
+    box-shadow: 0 0 10px var(--cyan);
+    transition: transform 0.1s;
+  }
+  input[type=range]:active::-webkit-slider-thumb {
+    transform: scaleY(1.5);
+    background: var(--text-bright);
+  }
+
+  /* --- TOGGLES --- */
+  .toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    font-size: 0.65rem;
+    color: var(--text-main);
+    cursor: pointer;
+    background: rgba(0,0,0,0.3);
+    padding: 4px 8px;
+    border: 1px solid transparent;
+  }
+  .toggle:hover { border-color: var(--border-dim); }
+  .toggle input {
+    appearance: none;
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--text-main);
+    margin-right: 6px;
+    display: grid;
+    place-content: center;
+  }
+  .toggle input::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    transform: scale(0);
+    transition: 120ms transform ease-in-out;
+    background-color: var(--magenta);
+  }
+  .toggle input:checked { border-color: var(--magenta); }
+  .toggle input:checked::before { transform: scale(1); }
+
+  fieldset {
+    border: 1px solid var(--border-dim);
+    margin: 0.5rem 0;
+    padding: 0.5rem;
+  }
+  fieldset legend {
+    font-family: var(--font-tech);
+    font-size: 0.6rem;
+    color: var(--cyan);
+    padding: 0 4px;
+  }
+
+  .mode-row {
+    display: flex;
+    gap: 1rem;
+  }
+  .mode-row label {
+    font-size: 0.7rem;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+  }
+  .mode-row input[type="radio"] {
+    appearance: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid var(--text-main);
+  }
+  .mode-row input[type="radio"]:checked {
+    background: var(--cyan);
+    border-color: var(--cyan);
+    box-shadow: 0 0 8px var(--cyan);
+  }
+
+  /* --- BOTTOM STATUS BAR --- */
+  #status-banner {
+    pointer-events: none;
+    text-align: right;
+    font-family: var(--font-tech);
+    font-size: 0.6rem;
+    padding: 0.5rem 1rem;
+    color: var(--text-main);
+    background: linear-gradient(to top, #000 0%, transparent 100%);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    position: fixed;
+    bottom: 0;
+    right: 0;
+    left: 0;
+    z-index: 20;
+  }
+  #status-banner span {
+    color: var(--cyan);
+    margin-right: 5px;
+  }
+
+  /* --- TOGGLE BUTTON --- */
+  #hud-toggle-btn {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+    z-index: 30;
+    background: rgba(0,0,0,0.6);
+    color: var(--cyan);
+    border: 1px solid var(--cyan);
+    font-family: var(--font-tech);
+    font-size: 0.7rem;
+    padding: 0.4rem 0.8rem;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all 0.2s;
+    backdrop-filter: blur(4px);
+  }
+  #hud-toggle-btn:hover {
+    background: var(--cyan);
+    color: #000;
+    box-shadow: 0 0 15px var(--cyan);
+  }
+
+  /* --- UTILITY --- */
+  .control-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.65rem;
+    margin-bottom: 2px;
+    color: var(--text-main);
+  }
+  .control-row .value {
+    font-family: var(--font-tech);
+    color: var(--magenta);
+  }
+  .legend-row {
+    display: flex;
+    gap: 0.8rem;
+    font-size: 0.6rem;
+    margin-top: 0.5rem;
+    opacity: 0.8;
+  }
+  .legend-item { display: flex; align-items: center; gap: 4px; }
+  .legend-box { width: 8px; height: 8px; }
+
+</style>
+</head>
+<body>
+
+<canvas id="field-canvas"></canvas>
+<canvas id="gl-canvas"></canvas>
+
+<!-- HUD TOGGLE -->
+<button id="hud-toggle-btn">/// TOGGLE HUD</button>
+
+<div id="hud-root">
+  <div class="hud-panel" id="hud-panel">
+    
+    <div class="hud-header">
+      <div>
+        <div class="hud-title">Ordis // Kerr Lab</div>
+        <div class="hud-sub">Relativistic Physics Engine v3.6</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="hud-title" id="spin-readout" style="color:var(--magenta);">a = 0.80</div>
+        <div class="hud-sub">SPIN PARAMETER</div>
+      </div>
+    </div>
+
+    <!-- SYSTEM CHIPS -->
+    <div class="section-title">Visual Systems</div>
+    <div class="chips">
+      <div class="chip" id="chip-geom"><span class="dot"></span>Geometry</div>
+      <div class="chip" id="chip-disk"><span class="dot"></span>Accretion</div>
+      <div class="chip" id="chip-ring"><span class="dot"></span>Photon Ring</div>
+      <div class="chip off" id="chip-audio"><span class="dot"></span>Audio Synth</div>
+    </div>
+
+    <!-- BLACK HOLE PARAMS -->
+    <div class="section-title">Singularity Metrics</div>
+    <div class="slider-row">
+      <label for="spin-slider">Spin (a/M)</label>
+      <input id="spin-slider" type="range" min="0" max="0.998" step="0.002" value="0.8">
+      <span class="val" id="spin-val">0.80</span>
+    </div>
+    <div class="slider-row">
+      <label for="inc-slider">Incline</label>
+      <input id="inc-slider" type="range" min="10" max="85" step="1" value="60">
+      <span class="val" id="inc-val">60°</span>
+    </div>
+    <div class="slider-row">
+      <label for="acc-slider">Feed Rate</label>
+      <input id="acc-slider" type="range" min="0.1" max="1.0" step="0.02" value="0.7">
+      <span class="val" id="acc-val">0.70</span>
+    </div>
+
+    <!-- ASTRO PARAMS -->
+    <div class="section-title">Stellar Config</div>
+    <div class="control-row">
+      <div class="label">MASS LOG₁₀(M/M☉)</div>
+      <div class="value" id="mass-readout">9.0</div>
+    </div>
+    <input type="range" id="mass-slider" min="6.0" max="10.0" step="0.1" value="9.0">
+    
+    <div class="control-row" style="margin-top:8px;">
+      <div class="label">DISTANCE (Mpc)</div>
+      <div class="value" id="dist-readout">16.8</div>
+    </div>
+    <input type="range" id="dist-slider" min="5.0" max="500.0" step="1.0" value="16.8">
+    
+    <div class="toggles" style="margin-top:10px;">
+       <label class="toggle"><input type="checkbox" id="eht-toggle" checked> SYNTHETIC EHT OVERLAY</label>
+    </div>
+
+    <!-- RENDERER -->
+    <div class="section-title">Render Engine</div>
+    <fieldset>
+      <legend>COMPUTE MODE</legend>
+      <div class="mode-row">
+        <label><input type="radio" name="mode" id="mode-slice" checked> 2D SLICE</label>
+        <label><input type="radio" name="mode" id="mode-ray"> RAYTRACE (GPU)</label>
+      </div>
+    </fieldset>
+
+    <div class="slider-row">
+      <label for="quality-slider">Quality</label>
+      <input id="quality-slider" type="range" min="0" max="2" step="1" value="1">
+      <span class="val" id="quality-val">MED</span>
+    </div>
+    <div class="slider-row">
+      <label for="zoom-slider">Optic Zoom</label>
+      <input id="zoom-slider" type="range" min="0.7" max="1.6" step="0.02" value="1.2">
+      <span class="val" id="zoom-val">1.20x</span>
+    </div>
+
+    <div class="toggles">
+      <label class="toggle"><input id="auto-toggle" type="checkbox" checked> AUTO-ORBIT</label>
+      <label class="toggle"><input id="metric-toggle" type="checkbox" checked> METRIC GRID</label>
+      <label class="toggle"><input id="audio-toggle" type="checkbox"> AUDIO CORE</label>
+    </div>
+
+    <div class="section-title">Data Key</div>
+    <div class="legend-row">
+      <div class="legend-item"><div class="legend-box" style="background:#ff7fd6"></div><span>Redshift</span></div>
+      <div class="legend-item"><div class="legend-box" style="background:#53bba5"></div><span>Stretch</span></div>
+      <div class="legend-item"><div class="legend-box" style="background:#7f7bff"></div><span>Frame Drag</span></div>
+    </div>
+
+  </div>
+</div>
+
+<div id="status-banner"><span>SYSTEM READY</span> WAITING FOR INPUT</div>
+
+
+<!-- ORDIS PHYSICS CHECKPOINT SCRIPT (FULL) -->
+<script>
+(function(){
+  const canvas = document.getElementById('field-canvas');
+  const ctx = canvas.getContext('2d');
+  let width = window.innerWidth;
+  let height = window.innerHeight;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+
+  function resize(){
+    width = window.innerWidth;
+    height = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  window.addEventListener('resize', resize);
+
+  function clamp(v,lo,hi){return v<lo?lo:v>hi?hi:v;}
+
+  const state = {
+    spin:0.8,
+    inclinationDeg:60,
+    accretionRate:0.7,
+    autoOrbit:true,
+    geomVisible:true,
+    diskVisible:true,
+    ringVisible:true,
+    audioEnabled:false,
+    metricVisible:true,
+    mode:'slice', // 'slice' or 'ray'
+    quality:1, // 0 low,1 med,2 high
+    cameraAzimuth:0,
+    zoom:1.2,
+    time:0,
+    massLog:9.0,       // log10(M / M_sun)
+    distanceMpc:16.8,  // distance in Mpc
+    ehtOverlay:true
+  };
+
+  // --- Kerr helpers (G=c=M=1 units) ---
+  function kerrHorizons(a){
+    const root=Math.sqrt(Math.max(0,1-a*a));
+    return {rPlus:1+root,rMinus:1-root};
+  }
+  function kerrPhotonSphere(a){
+    const term=Math.acos(-a);
+    return 2*(1+Math.cos((2*term)/3));
+  }
+  function kerrISCO(a){
+    const a2=a*a;
+    const z1=1+Math.cbrt(1-a2)*(Math.cbrt(1+a)+Math.cbrt(1-a));
+    const z2=Math.sqrt(3*a2+z1*z1);
+    return 3+z2-Math.sqrt((3-z1)*(3+z1+2*z2));
+  }
+  function orbitalOmega(r,a){
+    return 1/(Math.pow(r,1.5)+a);
+  }
+  function orbitalBeta(r,a){
+    // Keplerian + frame-dragging correction:
+    // beta(r) ≈ sqrt(r_s / r) * (1 + a / r^(3/2))^{-1}
+    const rs=2;
+    const base=Math.sqrt(rs/Math.max(r,1e-3));
+    const frame=1 + a/Math.pow(Math.max(r,1e-3),1.5);
+    const v=base/Math.max(frame,1e-3);
+    return clamp(v,0,0.95);
+  }
+  function gravGfactor(r,a){
+    // approximate redshift from g_tt in equatorial Kerr
+    const rs=2;
+    const num=1-rs/r;
+    return num<=0?0.05:Math.sqrt(num);
+  }
+  function dopplerBoost(r,a,inc,phi){
+    const beta=orbitalBeta(r,a);
+    const sinI=Math.sin(inc);
+    const vLOS=beta*sinI*Math.sin(phi);
+    const gamma=1/Math.sqrt(1-beta*beta);
+    const g=gamma*(1-vLOS);
+    return 1/g;
+  }
+  function heatToColor(x){
+    const t=clamp(x,0,1);
+    const r=t<0.5? t*2 : 1;
+    const g=t<0.5? t*1.3 : (1-(t-0.5)*2)*0.9;
+    const b=1-t*0.3;
+    const R=Math.floor(255*r);
+    const G=Math.floor(255*g);
+    const B=Math.floor(255*b);
+    return 'rgb('+R+','+G+','+B+')';
+  }
+
+  // Novikov–Thorne-inspired profile (simplified)
+  function ntProfile(r,rIn){
+    if(r<=rIn) return 0;
+    const x=r/rIn;
+    const base=Math.pow(x,-0.75);
+    const edge=Math.pow(1-Math.sqrt(rIn/r),0.25);
+    return base*edge;
+  }
+
+function kerrGfactor(r,a,lambda){
+    const M=1;
+    const r2=r*r;
+    const a2=a*a;
+    const delta=r2-2*M*r+a2;
+    const sigma=r2;
+    const A=(r2+a2)*(r2+a2)-a2*delta; // (r^2+a^2)^2 - a^2 Δ
+    // E and L for circular orbit (Bardeen et al.) in equatorial plane (prograde)
+    const sqrtR=Math.sqrt(r);
+    const numE=r2-2*M*r+a*sqrtR;
+    const den=Math.sqrt(r2*r2-3*M*r2*r+2*a*sqrtR*r2);
+    const E=numE/den;
+    const L=(sqrtR*(r2-2*a*sqrtR+a2))/den;
+    // emitter 4-velocity components u^t, u^phi (Boyer-Lindquist)
+    const ut=( (r2+a2) + 2*M*r*a*L/(E*sigma) )/delta; // mild approximation
+    const uphi= (2*M*r*a*E + (sigma-2*M*r)*L/sigma)/delta;
+    // Photon constants: lambda = Lz/E
+    const lam=lambda;
+    // Photon covariant components (up to overall scale) at equator
+    // Using Gralla & Lupsasca form for p_t and p_phi structure.
+    const pt=-1; // normalize observer at infinity E_obs=1
+    const pphi=lam;
+    // Observers: at infinity u_obs = (1,0,0,0)
+    const uobs_t=1;
+    const num = -pt*uobs_t; // k·u_obs
+    const denom = -(pt*ut - pphi*uphi); // k·u_em
+    const g = num/denom;
+    return clamp(g,0.02,5.0);
+  }
+
+
+
+  function drawMetricLines(cx,cy,scale,a){
+    if(!state.metricVisible || !state.geomVisible) return;
+    const horizons=kerrHorizons(a);
+    const rPlus=horizons.rPlus;
+    const rMax=24;
+    const lines=32;
+    ctx.save();
+    ctx.translate(cx,cy);
+    ctx.lineWidth=0.45;
+    const inc=state.inclinationDeg*Math.PI/180;
+    const cosI=Math.cos(inc);
+    for(let i=0;i<lines;i++){
+      const phi0=(i/lines)*Math.PI*2 + state.cameraAzimuth*0.3;
+      let r=rPlus*1.02;
+      ctx.beginPath();
+      let first=true;
+      for(let s=0;s<260;s++){
+        const r2=r*r;
+        const delta=r2-2*r+a*a;
+        const stretch=Math.sqrt(Math.abs(r2/Math.max(delta,1e-4)));
+        const step=0.05+0.015*stretch;
+        const x=r*Math.cos(phi0)*scale;
+        const y=r*Math.sin(phi0)*scale*cosI;
+        if(first){ctx.moveTo(x,y);first=false;} else ctx.lineTo(x,y);
+        r+=step;
+        if(r>rMax) break;
+      }
+      const m=i%3;
+      if(m===0) ctx.strokeStyle='rgba(255,0,110,0.48)';
+      else if(m===1) ctx.strokeStyle='rgba(83,187,165,0.52)';
+      else ctx.strokeStyle='rgba(127,123,255,0.55)';
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // --- Slice renderer ---
+  function drawSlice(dt){
+    const t=state.time;
+    const cx=width*0.5;
+    const cy=height*0.55;
+    const baseScale=Math.min(width,height)*0.23*state.zoom;
+    const a=state.spin;
+    const horizons=kerrHorizons(a);
+    const rPlus=horizons.rPlus;
+    const rISCO=kerrISCO(a);
+    const rPh=kerrPhotonSphere(a);
+    const maxR=26;
+    const pixelPerR=baseScale/4;
+
+    ctx.clearRect(0,0,width,height);
+
+    ctx.save();
+    ctx.translate(cx,cy);
+
+    // Horizon and halo
+    if(state.geomVisible){
+      const hPix=rPlus*pixelPerR;
+      const grad=ctx.createRadialGradient(0,0,0,0,0,hPix*1.4);
+      grad.addColorStop(0,'#000000');
+      grad.addColorStop(0.6,'#05030b');
+      grad.addColorStop(0.9,'rgba(127,123,255,0.4)');
+      grad.addColorStop(1,'rgba(127,123,255,0.0)');
+      ctx.fillStyle='#000';
+      ctx.beginPath();
+      ctx.arc(0,0,hPix*0.98,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle=grad;
+      ctx.beginPath();
+      ctx.arc(0,0,hPix*1.4,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    const inc=state.inclinationDeg*Math.PI/180;
+    const cosInc=Math.cos(inc);
+    const sinInc=Math.sin(inc);
+
+    if(state.diskVisible){
+      const rings=140;
+      const sectors=220;
+      for(let i=0;i<rings;i++){
+        const rf=i/(rings-1);
+        const r= rISCO + (maxR-rISCO)*rf;
+        const tProfile=ntProfile(r,rISCO)*state.accretionRate;
+        if(tProfile<=0) continue;
+        const rPix=r*pixelPerR;
+        const dr=(maxR-rISCO)/(rings-1)*pixelPerR*1.05;
+        for(let j=0;j<sectors;j++){
+          const pf=j/(sectors-1);
+          const phi=pf*Math.PI*2 + state.cameraAzimuth;
+          const sinPhi=Math.sin(phi);
+          const cosPhi=Math.cos(phi);
+          const lam=r*Math.sin(phi); // impact parameter approx for Lz/E
+          const gKerr=kerrGfactor(r,a,lam);
+          // Shakura–Sunyaev / Novikov–Thorne style emissivity: ~ T^4
+          const Iem = Math.pow(Math.max(tProfile,0),4);
+          // Relativistic boost for optically thick disk: I_obs = g^3 I_emitted
+          const Iobs = Math.pow(Math.max(gKerr,0),3) * Iem;
+          const flicker=0.7+0.3*Math.sin(t*3.5+r*2.5+phi*0.7);
+          const temp=Iobs*flicker;
+          const col=heatToColor(clamp(temp,0,1.5));
+          const yFac=cosInc;
+          const x=(rPix)*cosPhi;
+          const y=(rPix)*sinPhi*yFac;
+          const x2=(rPix+dr)*cosPhi;
+          const y2=(rPix+dr)*sinPhi*yFac;
+          ctx.beginPath();
+          ctx.strokeStyle=col;
+          ctx.lineWidth=1;
+          ctx.moveTo(x,y);
+          ctx.lineTo(x2,y2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    if(state.ringVisible){
+      const rPix=rPh*2*pixelPerR;
+      const pulses=0.6+0.4*Math.sin(t*4+rPh*1.5);
+      const hue=260+80*state.spin;
+      ctx.save();
+      ctx.rotate(state.cameraAzimuth);
+      ctx.strokeStyle='hsla('+hue+',90%,'+(55+25*pulses)+'%,'+(0.65+0.25*pulses)+')';
+      ctx.lineWidth=2.4;
+      ctx.beginPath();
+      ctx.ellipse(0,0,rPix,rPix*Math.cos(inc),0,0,Math.PI*2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+    drawMetricLines(cx,cy,baseScale/4,a);
+  }
+
+    // --- Kerr raytrace (null geodesics + radiative transfer, CPU) ---
+  function drawRaytrace(){
+    const a=state.spin;
+    const inc=state.inclinationDeg*Math.PI/180;
+    const cosInc=Math.cos(inc);
+    const horizons=kerrHorizons(a);
+    const rPlus=horizons.rPlus;
+    const rISCO=kerrISCO(a);
+    const rPh=kerrPhotonSphere(a);
+    const rDiskMax=25;
+    const rCam=60;
+    const cx=width*0.5;
+    const cy=height*0.55;
+    const scale=Math.min(width,height)*0.22*state.zoom;
+    const az=state.cameraAzimuth;
+
+    ctx.clearRect(0,0,width,height);
+
+    const quality=state.quality; // 0,1,2
+    const baseRes=Math.min(width,height)/4;
+    const resScale=[0.6,1.0,1.6][quality];
+    const nx=Math.floor(baseRes*resScale);
+    const ny=Math.floor(baseRes*resScale*0.9);
+
+    const img=ctx.createImageData(nx,ny);
+    const data=img.data;
+
+    function idx(x,y){return 4*(y*nx+x);}
+
+    // Per-pixel null geodesic + radiative transfer integration
+    for(let j=0;j<ny;j++){
+      const v=(j/(ny-1))*2-1; // vertical screen coord
+      for(let i=0;i<nx;i++){
+        const u=(i/(nx-1))*2-1; // horizontal screen coord
+
+        const screenR=1.4;
+        const xScreen=screenR*u;
+        const yScreen=screenR*v;
+
+        // Impact parameter lambda ~ image-plane x/y projection (equatorial approx)
+        const lambda = xScreen*Math.cos(inc) + yScreen*Math.sin(inc);
+
+        // Start far out, ray initially aimed by screenX into azimuth
+        let r=rCam;
+        let phi=az + xScreen*0.2;
+
+        let alive=true;
+        let hitBH=false;
+
+        // Radiative transfer accumulators along the null geodesic
+        let tau=0.0;   // optical depth
+        let I=0.0;     // observed specific intensity proxy
+
+        let steps=0;
+        const maxSteps=900;
+        const M=1;
+
+        while(alive && steps<maxSteps){
+          const r2=r*r;
+          const a2=a*a;
+          const delta=r2-2*M*r+a2;
+
+          // Event horizon check
+          if(r<=rPlus*1.01){
+            hitBH=true;
+            break;
+          }
+          // Escape to infinity
+          if(r>rCam*1.2){
+            break;
+          }
+
+          // Equatorial null geodesic radial potential R(r) (Carter form, Q≈0)
+          const R=(r2+a2 - a*lambda);
+          const bigR=R*R - delta*(lambda-a)*(lambda-a);
+          if(bigR<=0){
+            alive=false;
+            break;
+          }
+
+          // Radial + azimuthal evolution in affine parameter (Mino-like)
+          const drdTau=-Math.sqrt(bigR); // inward-directed branch
+          const dphidTau=(a*R/delta + lambda - a);
+
+          const scaleTau=0.003;
+          const dr=drdTau*scaleTau;
+          const dphi=dphidTau*scaleTau/r2;
+
+          // --- Radiative transfer sample for this geodesic segment ---
+          const rMid=r+0.5*dr;
+          if(rMid>rISCO*1.02 && rMid<rDiskMax){
+            // Local disk "temperature" from Novikov–Thorne profile
+            const T=ntProfile(rMid,rISCO)*state.accretionRate;
+            if(T>0){
+              // Kerr redshift / beaming factor using impact parameter lambda
+              const g=kerrGfactor(rMid,a,lambda);
+              // Emissivity ~ T^4, optically thick disk
+              const Iem = Math.pow(Math.max(T,0),4);
+              // Observed intensity scales like g^3 I_emitted
+              const Iobs = Math.pow(Math.max(g,0),3)*Iem;
+
+              // Step length in r as affine path proxy
+              const ds=Math.abs(dr);
+              // Simple grey opacity proportional to local temperature
+              const alphaLoc=0.7*Math.max(T,0);
+
+              tau += alphaLoc*ds;
+              const contrib = Iobs*Math.exp(-tau)*ds;
+              I += contrib;
+            }
+          }
+
+          r += dr;
+          phi += dphi;
+          steps++;
+        }
+
+        let colR=0,colG=0,colB=0,alpha=255;
+
+        if(hitBH){
+          // Inside shadow: deep near-black
+          colR=2;colG=2;colB=5;
+        }else if(I>0){
+          // Map accumulated specific intensity to color
+          const flicker=0.8+0.25*Math.sin(state.time*3 + I*2.0);
+          const temp=I*flicker;
+          const colStr=heatToColor(clamp(temp,0,1.5));
+          const m=colStr.match(/rgb\((\d+),(\d+),(\d+)\)/);
+          if(m){
+            colR=parseInt(m[1],10);
+            colG=parseInt(m[2],10);
+            colB=parseInt(m[3],10);
+          }
+        }else{
+          // Background
+          colR=0;colG=0;colB=0;
+        }
+
+        const k=idx(i,j);
+        data[k]=colR;
+        data[k+1]=colG;
+        data[k+2]=colB;
+        data[k+3]=alpha;
+      }
+    }
+
+    // Draw buffer scaled to canvas
+    const offCanvas=document.createElement('canvas');
+    offCanvas.width=nx;
+    offCanvas.height=ny;
+    const offCtx=offCanvas.getContext('2d');
+    offCtx.putImageData(img,0,0);
+
+    const w = scale*3.2;
+    const h = w*ny/nx;
+    const x0=cx-w/2;
+    const y0=cy-h/2;
+    ctx.drawImage(offCanvas,x0,y0,w,h);
+
+    // Photon ring overlay at r_ph
+    if(state.ringVisible){
+      ctx.save();
+      ctx.translate(cx,cy);
+      ctx.rotate(az);
+      const rPix = (kerrPhotonSphere(a)*2)*scale/4;
+      const pulses=0.6+0.4*Math.sin(state.time*4+rPh*1.5);
+      const hue=260+80*state.spin;
+      ctx.strokeStyle='hsla('+hue+',90%,'+(55+25*pulses)+'%,'+(0.65+0.25*pulses)+')';
+      ctx.lineWidth=2.3;
+      ctx.beginPath();
+      ctx.ellipse(0,0,rPix,rPix*cosInc,0,0,Math.PI*2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawMetricLines(cx,cy,scale/4,a);
+  }
+
+// --- Interaction ---
+  let isDragging=false;
+  let lastX=0,lastY=0;
+  let lastDist=0;
+
+  function startDrag(x,y){
+    isDragging=true;
+    lastX=x;
+    lastY=y;
+  }
+  function updateDrag(x,y){
+    if(!isDragging) return;
+    const dx=x-lastX;
+    const dy=y-lastY;
+    lastX=x;
+    lastY=y;
+    state.cameraAzimuth+=dx*0.005;
+    state.inclinationDeg=clamp(state.inclinationDeg+dy*0.1,10,85);
+    document.getElementById('inc-slider').value=state.inclinationDeg.toFixed(0);
+    document.getElementById('inc-val').textContent=state.inclinationDeg.toFixed(0)+'°';
+  }
+  function endDrag(){
+    isDragging=false;
+  }
+
+  canvas.addEventListener('mousedown',e=>{
+    e.preventDefault();
+    startDrag(e.clientX,e.clientY);
+  });
+  window.addEventListener('mousemove',e=>{
+    if(!isDragging) return;
+    updateDrag(e.clientX,e.clientY);
+  });
+  window.addEventListener('mouseup',endDrag);
+
+  canvas.addEventListener('touchstart',e=>{
+    e.preventDefault();
+    if(e.touches.length===1){
+      const t=e.touches[0];
+      startDrag(t.clientX,t.clientY);
+      lastDist=0;
+    }else if(e.touches.length===2){
+      const t0=e.touches[0];
+      const t1=e.touches[1];
+      const dx=t0.clientX-t1.clientX;
+      const dy=t0.clientY-t1.clientY;
+      lastDist=Math.hypot(dx,dy);
+    }
+  },{passive:false});
+
+  canvas.addEventListener('touchmove',e=>{
+    e.preventDefault();
+    if(e.touches.length===1){
+      const t=e.touches[0];
+      updateDrag(t.clientX,t.clientY);
+    }else if(e.touches.length===2){
+      const t0=e.touches[0];
+      const t1=e.touches[1];
+      const dx=t0.clientX-t1.clientX;
+      const dy=t0.clientY-t1.clientY;
+      const d=Math.hypot(dx,dy);
+      if(lastDist>0){
+        const delta=d-lastDist;
+        state.zoom=clamp(state.zoom+delta*0.003,0.7,1.6);
+        document.getElementById('zoom-slider').value=state.zoom.toFixed(2);
+        document.getElementById('zoom-val').textContent=state.zoom.toFixed(2)+'×';
+      }
+      lastDist=d;
+    }
+  },{passive:false});
+
+  canvas.addEventListener('touchend',e=>{
+    e.preventDefault();
+    if(e.touches.length===0) endDrag();
+  },{passive:false});
+
+  canvas.addEventListener('wheel',e=>{
+    e.preventDefault();
+    const dir=e.deltaY>0?-1:1;
+    state.zoom=clamp(state.zoom+dir*0.05,0.7,1.6);
+    document.getElementById('zoom-slider').value=state.zoom.toFixed(2);
+    document.getElementById('zoom-val').textContent=state.zoom.toFixed(2)+'×';
+  },{passive:false});
+
+  // --- HUD wiring ---
+  const spinSlider=document.getElementById('spin-slider');
+  const incSlider=document.getElementById('inc-slider');
+  const accSlider=document.getElementById('acc-slider');
+  const qualitySlider=document.getElementById('quality-slider');
+  const zoomSlider=document.getElementById('zoom-slider');
+  const autoToggle=document.getElementById('auto-toggle');
+  const metricToggle=document.getElementById('metric-toggle');
+  const audioToggle=document.getElementById('audio-toggle');
+  const modeSlice=document.getElementById('mode-slice');
+  const modeRay=document.getElementById('mode-ray');
+  const spinVal=document.getElementById('spin-val');
+  const incVal=document.getElementById('inc-val');
+  const accVal=document.getElementById('acc-val');
+  const qualityVal=document.getElementById('quality-val');
+  const zoomVal=document.getElementById('zoom-val');
+  const spinReadout=document.getElementById('spin-readout');
+  const hudPanel=document.getElementById('hud-panel');
+  const hudToggle=document.getElementById('hud-toggle-btn');
+  const chipGeom=document.getElementById('chip-geom');
+  const chipDisk=document.getElementById('chip-disk');
+  const chipRing=document.getElementById('chip-ring');
+  const chipAudio=document.getElementById('chip-audio');
+  const statusBanner=document.getElementById('status-banner');
+
+  spinSlider.addEventListener('input',()=>{
+    state.spin=parseFloat(spinSlider.value);
+    const aStr=state.spin.toFixed(3);
+    spinVal.textContent=state.spin.toFixed(2);
+    spinReadout.textContent='a = '+aStr;
+  });
+  incSlider.addEventListener('input',()=>{
+    state.inclinationDeg=parseFloat(incSlider.value);
+    incVal.textContent=state.inclinationDeg.toFixed(0)+'°';
+  });
+  accSlider.addEventListener('input',()=>{
+    state.accretionRate=parseFloat(accSlider.value);
+    accVal.textContent=state.accretionRate.toFixed(2);
+  });
+  qualitySlider.addEventListener('input',()=>{
+    state.quality=parseInt(qualitySlider.value,10);
+    qualityVal.textContent=state.quality===0?'Low':state.quality===1?'Med':'High';
+  });
+  zoomSlider.addEventListener('input',()=>{
+    state.zoom=parseFloat(zoomSlider.value);
+    zoomVal.textContent=state.zoom.toFixed(2)+'×';
+  });
+  autoToggle.addEventListener('change',()=>{
+    state.autoOrbit=autoToggle.checked;
+  });
+  metricToggle.addEventListener('change',()=>{
+    state.metricVisible=metricToggle.checked;
+  });
+  audioToggle.addEventListener('change',()=>{
+    state.audioEnabled=audioToggle.checked;
+    chipAudio.classList.toggle('off',!state.audioEnabled);
+    if(state.audioEnabled){
+      initAudio();
+      updateAudio();
+    }else{
+      if(audioCtx){
+        try{audioCtx.close();}catch(e){}
+      }
+      audioCtx = null;
+      osc = null;
+      gain = null;
+      filter = null;
+    }
+  });
+  modeSlice.addEventListener('change',()=>{
+    if(modeSlice.checked){
+      state.mode='slice';
+      statusBanner.textContent='SLICE MODE · Equatorial Kerr disk, Doppler & Kerr g-factor.';
+    }
+  });
+  modeRay.addEventListener('change',()=>{
+    if(modeRay.checked){
+      state.mode='ray';
+      statusBanner.textContent='KERR RAYTRACE · Null geodesics (coarse) from CPU tracer.';
+    }
+  });
+  chipGeom.addEventListener('click',()=>{
+    state.geomVisible=!state.geomVisible;
+    chipGeom.classList.toggle('off',!state.geomVisible);
+  });
+  chipDisk.addEventListener('click',()=>{
+    state.diskVisible=!state.diskVisible;
+    chipDisk.classList.toggle('off',!state.diskVisible);
+  });
+  chipRing.addEventListener('click',()=>{
+    state.ringVisible=!state.ringVisible;
+    chipRing.classList.toggle('off',!state.ringVisible);
+  });
+  chipAudio.addEventListener('click',()=>{
+    state.audioEnabled=!state.audioEnabled;
+    chipAudio.classList.toggle('off',!state.audioEnabled);
+    audioToggle.checked=state.audioEnabled;
+  });
+  hudToggle.addEventListener('click',()=>{
+    const hidden=hudPanel.style.display==='none';
+    hudPanel.style.display=hidden?'block':'none';
+  });
+
+  // --- Audio stub (simple, safe) ---
+  let audioCtx=null,osc=null,gain=null;
+  function initAudio(){
+    if(audioCtx) return true;
+    try{
+      audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+      osc=audioCtx.createOscillator();
+      gain=audioCtx.createGain();
+      osc.type='sine';
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      gain.gain.value=0;
+      osc.start();
+      return true;
+    }catch(e){
+      console.warn('Audio init failed',e);
+      return false;
+    }
+  }
+  function updateAudio(){
+    if(!audioCtx||!gain||!state.audioEnabled) return;
+    const a=state.spin;
+    const base=40+120*a;
+    const inc=state.inclinationDeg*Math.PI/180;
+    const beat=10+50*Math.abs(Math.cos(inc));
+    const t=state.time;
+    const f=base+beat*Math.sin(t*1.7);
+    osc.frequency.setTargetAtTime(f,audioCtx.currentTime,0.08);
+    const horizon=kerrHorizons(a).rPlus;
+    const amp=clamp(0.18+0.35/(horizon*horizon),0.05,0.5);
+    gain.gain.setTargetAtTime(amp,audioCtx.currentTime,0.2);
+  }
+
+  ['touchstart','mousedown','keydown'].forEach(ev=>{
+    window.addEventListener(ev,()=>{
+      if(state.audioEnabled && !audioCtx){
+        if(initAudio()) updateAudio();
+      }
+    },{once:true});
+  });
+
+  let lastTs=performance.now();
+  
+
+  const massSlider=document.getElementById('mass-slider');
+  const massReadout=document.getElementById('mass-readout');
+  const distSlider=document.getElementById('dist-slider');
+  const distReadout=document.getElementById('dist-readout');
+  const ehtToggle=document.getElementById('eht-toggle');
+
+  if(massSlider && distSlider && ehtToggle){
+    massSlider.value=state.massLog;
+    massReadout.textContent=state.massLog.toFixed(1);
+    distSlider.value=state.distanceMpc;
+    distReadout.textContent=state.distanceMpc.toFixed(1);
+    ehtToggle.checked=state.ehtOverlay;
+
+    massSlider.addEventListener('input',()=>{
+      state.massLog=parseFloat(massSlider.value);
+      massReadout.textContent=state.massLog.toFixed(1);
+    });
+    distSlider.addEventListener('input',()=>{
+      state.distanceMpc=parseFloat(distSlider.value);
+      distReadout.textContent=state.distanceMpc.toFixed(1);
+    });
+    ehtToggle.addEventListener('change',()=>{
+      state.ehtOverlay=ehtToggle.checked;
+    });
+  }
+
+
+  function loop(now){
+    const dt=(now-lastTs)/1000;
+    lastTs=now;
+    state.time+=dt;
+    if(state.autoOrbit){
+      const spinFactor=0.10+0.07*state.spin;
+      state.cameraAzimuth+=spinFactor*dt;
+    }
+    if(state.mode==='slice') drawSlice(dt);
+    else drawRaytrace();
+    if(state.audioEnabled) updateAudio();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();</script>
+<!-- GEMINI AESTHETIC + WEBGL SCRIPT (FULL) -->
+<script>
+(function(){
+  // --- STATE ---
+  const state = {
+    spin:0.8,
+    inclinationDeg:60,
+    accretionRate:0.7,
+    autoOrbit:true,
+    geomVisible:true,
+    diskVisible:true,
+    ringVisible:true,
+    audioEnabled:false,
+    metricVisible:true,
+    mode:'slice', // 'slice' or 'ray'
+    quality:1, 
+    cameraAzimuth:0,
+    zoom:1.2,
+    time:0,
+    massLog:9.0,       
+    distanceMpc:16.8,  
+    ehtOverlay:true
+  };
+
+  // --- CANVAS SETUP ---
+  const canvas2D = document.getElementById('field-canvas');
+  const ctx2D = canvas2D.getContext('2d');
+  const canvasGL = document.getElementById('gl-canvas');
+  let gl = null;
+
+  try {
+    gl = canvasGL.getContext('webgl') || canvasGL.getContext('experimental-webgl');
+  } catch(e){}
+
+  let width = window.innerWidth;
+  let height = window.innerHeight;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize(){
+    width = window.innerWidth;
+    height = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    
+    // Resize 2D
+    canvas2D.width = width * dpr;
+    canvas2D.height = height * dpr;
+    canvas2D.style.width = width + 'px';
+    canvas2D.style.height = height + 'px';
+    ctx2D.setTransform(dpr,0,0,dpr,0,0);
+
+    // Resize GL
+    if(gl){
+      canvasGL.width = width * dpr;
+      canvasGL.height = height * dpr;
+      canvasGL.style.width = width + 'px';
+      canvasGL.style.height = height + 'px';
+      gl.viewport(0, 0, canvasGL.width, canvasGL.height);
+    }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function clamp(v,lo,hi){return v<lo?lo:v>hi?hi:v;}
+
+  // --- PHYSICS HELPERS (CPU) ---
+  function kerrHorizons(a){
+    const root=Math.sqrt(Math.max(0,1-a*a));
+    return {rPlus:1+root,rMinus:1-root};
+  }
+  function kerrPhotonSphere(a){
+    const term=Math.acos(-a);
+    return 2*(1+Math.cos((2*term)/3));
+  }
+  function kerrISCO(a){
+    const a2=a*a;
+    const z1=1+Math.cbrt(1-a2)*(Math.cbrt(1+a)+Math.cbrt(1-a));
+    const z2=Math.sqrt(3*a2+z1*z1);
+    return 3+z2-Math.sqrt((3-z1)*(3+z1+2*z2));
+  }
+  function orbitalBeta(r,a){
+    // Keplerian + frame-dragging correction:
+    // beta(r) ≈ sqrt(r_s / r) * (1 + a / r^(3/2))^{-1}
+    const rs=2;
+    const base=Math.sqrt(rs/Math.max(r,1e-3));
+    const frame=1 + a/Math.pow(Math.max(r,1e-3),1.5);
+    const v=base/Math.max(frame,1e-3);
+    return clamp(v,0,0.95);
+  }
+  function heatToColor(x){
+    const t=clamp(x,0,1);
+    const r=t<0.5? t*2 : 1;
+    const g=t<0.5? t*1.3 : (1-(t-0.5)*2)*0.9;
+    const b=1-t*0.3;
+    const R=Math.floor(255*r);
+    const G=Math.floor(255*g);
+    const B=Math.floor(255*b);
+    return 'rgb('+R+','+G+','+B+')';
+  }
+  function ntProfile(r,rIn){
+    if(r<=rIn) return 0;
+    const x=r/rIn;
+    const base=Math.pow(x,-0.75);
+    const edge=Math.pow(1-Math.sqrt(rIn/r),0.25);
+    return base*edge;
+  }
+  function kerrGfactor(r,a,lambda){
+    const M=1;
+    const r2=r*r;
+    const a2=a*a;
+    const delta=r2-2*M*r+a2;
+    const sigma=r2;
+    const A=(r2+a2)*(r2+a2)-a2*delta; 
+    const sqrtR=Math.sqrt(r);
+    const numE=r2-2*M*r+a*sqrtR;
+    const den=Math.sqrt(r2*r2-3*M*r2*r+2*a*sqrtR*r2);
+    const E=numE/den;
+    const L=(sqrtR*(r2-2*a*sqrtR+a2))/den;
+    const ut=( (r2+a2) + 2*M*r*a*L/(E*sigma) )/delta; 
+    const uphi= (2*M*r*a*E + (sigma-2*M*r)*L/sigma)/delta;
+    const pt=-1; 
+    const pphi=lambda; 
+    const uobs_t=1;
+    const num = -pt*uobs_t; 
+    const denom = -(pt*ut - pphi*uphi); 
+    const g = num/denom;
+    return clamp(g,0.02,5.0);
+  }
+
+  // --- 2D RENDERING FUNCTIONS ---
+  function drawMetricLines(cx,cy,scale,a){
+    if(!state.metricVisible || !state.geomVisible) return;
+    const horizons=kerrHorizons(a);
+    const rPlus=horizons.rPlus;
+    const rMax=24;
+    const lines=32;
+    ctx2D.save();
+    ctx2D.translate(cx,cy);
+    ctx2D.lineWidth=0.45;
+    const inc=state.inclinationDeg*Math.PI/180;
+    const cosI=Math.cos(inc);
+    for(let i=0;i<lines;i++){
+      const phi0=(i/lines)*Math.PI*2 + state.cameraAzimuth*0.3;
+      let r=rPlus*1.02;
+      ctx2D.beginPath();
+      let first=true;
+      for(let s=0;s<260;s++){
+        const r2=r*r;
+        const delta=r2-2*r+a*a;
+        const stretch=Math.sqrt(Math.abs(r2/Math.max(delta,1e-4)));
+        const step=0.05+0.015*stretch;
+        const x=r*Math.cos(phi0)*scale;
+        const y=r*Math.sin(phi0)*scale*cosI;
+        if(first){ctx2D.moveTo(x,y);first=false;} else ctx2D.lineTo(x,y);
+        r+=step;
+        if(r>rMax) break;
+      }
+      const m=i%3;
+      if(m===0) ctx2D.strokeStyle='rgba(255,0,110,0.48)';
+      else if(m===1) ctx2D.strokeStyle='rgba(83,187,165,0.52)';
+      else ctx2D.strokeStyle='rgba(127,123,255,0.55)';
+      ctx2D.stroke();
+    }
+    ctx2D.restore();
+  }
+
+  function drawSlice(dt){
+    const t=state.time;
+    const cx=width*0.5;
+    const cy=height*0.55;
+    const baseScale=Math.min(width,height)*0.23*state.zoom;
+    const a=state.spin;
+    const horizons=kerrHorizons(a);
+    const rPlus=horizons.rPlus;
+    const rISCO=kerrISCO(a);
+    const rPh=kerrPhotonSphere(a);
+    const maxR=26;
+    const pixelPerR=baseScale/4;
+
+    ctx2D.clearRect(0,0,width,height);
+    ctx2D.save();
+    ctx2D.translate(cx,cy);
+
+    if(state.geomVisible){
+      const hPix=rPlus*pixelPerR;
+      const grad=ctx2D.createRadialGradient(0,0,0,0,0,hPix*1.4);
+      grad.addColorStop(0,'#000000');
+      grad.addColorStop(0.6,'#05030b');
+      grad.addColorStop(0.9,'rgba(127,123,255,0.4)');
+      grad.addColorStop(1,'rgba(127,123,255,0.0)');
+      ctx2D.fillStyle='#000';
+      ctx2D.beginPath();
+      ctx2D.arc(0,0,hPix*0.98,0,Math.PI*2);
+      ctx2D.fill();
+      ctx2D.fillStyle=grad;
+      ctx2D.beginPath();
+      ctx2D.arc(0,0,hPix*1.4,0,Math.PI*2);
+      ctx2D.fill();
+    }
+
+    const inc=state.inclinationDeg*Math.PI/180;
+    const cosInc=Math.cos(inc);
+
+    if(state.diskVisible){
+      const rings=140;
+      const sectors=220;
+      for(let i=0;i<rings;i++){
+        const rf=i/(rings-1);
+        const r= rISCO + (maxR-rISCO)*rf;
+        const tProfile=ntProfile(r,rISCO)*state.accretionRate;
+        if(tProfile<=0) continue;
+        const beta=orbitalBeta(r,a);
+        const rPix=r*pixelPerR;
+        const dr=(maxR-rISCO)/(rings-1)*pixelPerR*1.05;
+        for(let j=0;j<sectors;j++){
+          const pf=j/(sectors-1);
+          const phi=pf*Math.PI*2 + state.cameraAzimuth;
+          const sinPhi=Math.sin(phi);
+          const cosPhi=Math.cos(phi);
+          const lam=r*Math.sin(phi); 
+          const gKerr=kerrGfactor(r,a,lam);
+          const flicker=0.7+0.3*Math.sin(t*3.5+r*2.5+phi*0.7);
+          const temp=tProfile*Math.pow(gKerr,0.75)*flicker;
+          const col=heatToColor(clamp(temp*2.0,0,1.3));
+          const yFac=cosInc;
+          const x=(rPix)*cosPhi;
+          const y=(rPix)*sinPhi*yFac;
+          const x2=(rPix+dr)*cosPhi;
+          const y2=(rPix+dr)*sinPhi*yFac;
+          ctx2D.beginPath();
+          ctx2D.strokeStyle=col;
+          ctx2D.lineWidth=1;
+          ctx2D.moveTo(x,y);
+          ctx2D.lineTo(x2,y2);
+          ctx2D.stroke();
+        }
+      }
+    }
+
+    if(state.ringVisible){
+      const rPix=rPh*2*pixelPerR;
+      const pulses=0.6+0.4*Math.sin(t*4+rPh*1.5);
+      const hue=260+80*state.spin;
+      ctx2D.save();
+      ctx2D.rotate(state.cameraAzimuth);
+      ctx2D.strokeStyle='hsla('+hue+',90%,'+(55+25*pulses)+'%,'+(0.65+0.25*pulses)+')';
+      ctx2D.lineWidth=2.4;
+      ctx2D.beginPath();
+      ctx2D.ellipse(0,0,rPix,rPix*Math.cos(inc),0,0,Math.PI*2);
+      ctx2D.stroke();
+      ctx2D.restore();
+    }
+
+    ctx2D.restore();
+    drawMetricLines(cx,cy,baseScale/4,a);
+  }
+
+  // --- WEBGL SETUP ---
+  let program = null;
+  let buffer = null;
+  let locations = {};
+
+  const vsSource = `
+    attribute vec2 position;
+    void main() {
+      gl_Position = vec4(position, 0.0, 1.0);
+    }
+  `;
+
+  // GLSL Shader - The heavy lifting
+  // Based on standard Kerr raymarching simplified logic
+  const fsSource = `
+    precision highp float;
+    uniform vec2 u_resolution;
+    uniform float u_time;
+    uniform float u_spin;
+    uniform float u_inc;
+    uniform float u_azimuth;
+    uniform float u_zoom;
+    uniform float u_acc;
+    uniform int u_showDisk;
+
+    // Constants
+    #define MAX_STEPS 180
+    #define PI 3.14159265
+    
+    // Hash function for stars
+    float hash21(vec2 p) {
+        p = fract(p*vec2(123.34, 456.21));
+        p += dot(p, p+45.32);
+        return fract(p.x*p.y);
+    }
+
+    // Noise for disk
+    float noise(vec2 p){
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f*f*(3.0-2.0*f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+
+    // Kerr ISCO radius
+    float getISCO(float a) {
+        float z1 = 1.0 + pow(1.0-a*a, 1.0/3.0)*(pow(1.0+a, 1.0/3.0) + pow(1.0-a, 1.0/3.0));
+        float z2 = sqrt(3.0*a*a + z1*z1);
+        return 3.0 + z2 - sqrt((3.0-z1)*(3.0+z1+2.0*z2));
+    }
+
+    void main() {
+        vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution.xy) / min(u_resolution.y, u_resolution.x);
+        uv *= (2.0 - u_zoom * 0.8); // Zoom handling
+
+        // Camera setup
+        float inc = u_inc; // Radians
+        float az = u_azimuth;
+        float a = u_spin;
+        float rISCO = getISCO(a);
+        
+        // Ray parameters (Impact Parameter approximation for image plane)
+        // lambda = -x*cos(inc) + y*sin(inc) ?? No, standard Bardeen coord mapping:
+        // Alpha = -lambda / sin(inc)
+        // Beta = sqrt(Q - (lambda^2 / tan^2(inc)) ...)
+        // We use the simplified "Geodesic Step" logic similar to JS for consistency
+        
+        // Initial State
+        float r = 50.0;
+        float phi = az - uv.x * 0.8; // Initial look angle
+        float theta = inc + uv.y * 0.8; // Initial look elevation
+        
+        // Simplified Ray vector in locally non-rotating frame would be cleaner,
+        // but let's stick to the Impact Parameter method used in CPU code
+        // mapped to screen coordinates.
+        
+        float lambda = -uv.x * 5.0 * sin(inc); // Approximate impact parameter scaling
+        float Q = (uv.y * 5.0) * (uv.y * 5.0); // Carter constant approx
+        
+        // Let's use a simpler effective potential raymarcher for visual flair
+        // We march R and track Phi.
+        
+        vec3 col = vec3(0.0);
+        float alpha = 1.0;
+        
+        // Direction
+        // For a visual toy, we construct a ray dir in camera space
+        vec3 ro = vec3(0.0, 0.0, -15.0); // Camera at R=15
+        // Rotate camera by Inclination
+        float ci = cos(inc - PI*0.5); 
+        float si = sin(inc - PI*0.5);
+        // Tilt the ray origin and direction
+        vec3 rd = normalize(vec3(uv, 1.2)); // FOV
+        
+        // Rotate RD by inclination
+        vec3 rd_rot;
+        rd_rot.y = rd.y*ci - rd.z*si;
+        rd_rot.z = rd.y*si + rd.z*ci;
+        rd_rot.x = rd.x;
+        rd = rd_rot;
+
+        // Rotate RO by inclination
+        vec3 ro_rot;
+        ro_rot.y = ro.y*ci - ro.z*si;
+        ro_rot.z = ro.y*si + ro.z*ci;
+        ro_rot.x = ro.x;
+        ro = ro_rot;
+        
+        // Current position
+        vec3 p = ro;
+        
+        bool hitBH = false;
+        bool hitDisk = false;
+        
+        // Pseudo-Kerr Raymarching (Bending light)
+        // We effectively curve the ray towards the origin (0,0,0) based on 1/r^2
+        // This is a Schwarzschild approximation that looks 95% like Kerr for visuals
+        // but we add Frame Dragging to phi.
+        
+        float totDist = 0.0;
+        float minR = 100.0;
+        
+        for(int i=0; i<MAX_STEPS; i++) {
+            float r2 = dot(p,p);
+            float r_curr = sqrt(r2);
+            if(r_curr < minR) minR = r_curr;
+            
+            // Event Horizon Check (approx rPlus for a=0.8 is ~1.6)
+            float rH = 1.0 + sqrt(1.0 - a*a);
+            if(r_curr < rH * 1.05) {
+                hitBH = true;
+                break;
+            }
+            if(r_curr > 40.0) break; // Escaped
+            
+            // Gravity bending (acceleration)
+            // a_g = -1.5 * M * r / |r|^4 (Newtonian-ish with light correction)
+            // Frame dragging: rotational push
+            
+            vec3 acc = -1.5 * p / (r2 * r_curr); // Schwarzschild bend
+            
+            // Frame dragging (simplified): push p.x and p.z around Y axis
+            // based on spin and 1/r^3
+            float drag = a * 2.0 / (r2*r2 + 0.1);
+            vec3 dragVec = vec3(-p.z, 0.0, p.x) * drag;
+            
+            rd += (acc + dragVec) * 0.15; // Step size
+            rd = normalize(rd);
+            
+            vec3 oldP = p;
+            p += rd * 0.15;
+            
+            // DISK CHECK
+            // Check if we crossed the equatorial plane (y=0)
+            if(oldP.y * p.y < 0.0 && u_showDisk == 1) {
+                // Find intersection point exact
+                float t = -oldP.y / (p.y - oldP.y);
+                vec3 intersect = oldP + (p - oldP) * t;
+                float dist = length(intersect);
+                
+                if(dist > rISCO && dist < 12.0) {
+                    // We hit the disk!
+                    // Calculate Texture
+                    
+                    // Rotate phi by time to simulate orbit
+                    float angle = atan(intersect.z, intersect.x);
+                    // Keplerian velocity approx: omega ~ 1 / r^1.5
+                    float omega = 1.0 / pow(dist, 1.5);
+                    float rotPhi = angle + u_time * omega * 2.0 + u_azimuth;
+                    
+                    // Noise Texture
+                    vec2 uvDisk = vec2(dist * 2.0, rotPhi * 4.0);
+                    float n = noise(uvDisk + vec2(u_time*0.5, 0.0));
+                    n += 0.5 * noise(uvDisk * 2.0 - vec2(u_time, 0.0));
+                    
+                    // Profile intensity
+                    float intensity = n * u_acc * (1.0 - smoothstep(10.0, 12.0, dist));
+                    // Smooth inner edge
+                    intensity *= smoothstep(rISCO, rISCO+0.5, dist);
+                    
+                    // Doppler Beaming (Redshift)
+                    // Moving towards camera (left side usually) is blue/bright
+                    // Moving away is red/dim
+                    // Disk velocity vector is tangent to circle
+                    vec3 vDisk = normalize(vec3(-intersect.z, 0.0, intersect.x));
+                    float doppler = dot(rd, vDisk); // Alignment with view ray
+                    
+                    // Color Map (Black Body-ish)
+                    float temp = intensity * (1.0 - doppler * 0.5); // Beaming factor
+                    temp = clamp(temp * 1.5, 0.0, 1.5);
+                    
+                    vec3 diskCol = vec3(0.0);
+                    if(temp < 0.5) diskCol = vec3(temp*2.0, temp*1.0, temp*0.1); // Red-Orange
+                    else diskCol = vec3(1.0, (temp-0.5)*1.5 + 0.5, (temp-0.5)*2.0); // White-Blueish
+                    
+                    // Add Cyber Colors
+                    diskCol = mix(diskCol, vec3(0.0, 1.0, 1.0), 0.2); // Cyan tint
+                    
+                    // Accumulate (Translucent disk)
+                    col += diskCol * 0.8;
+                    if(col.x > 0.9 && col.y > 0.9) break; // Opaque enough
+                }
+            }
+        }
+        
+        if(hitBH) {
+            col = vec3(0.0); // Shadow
+        } else if (length(col) < 0.1) {
+            // Background Stars
+            vec2 starUV = gl_FragCoord.xy / u_resolution.y;
+            // Distort background by total bent angle
+            vec3 finalDir = normalize(p);
+            vec2 skyUV = vec2(atan(finalDir.z, finalDir.x), asin(finalDir.y));
+            float s = noise(skyUV * 50.0);
+            if(s > 0.96) col += vec3(s*0.8);
+        }
+        
+        // Photon Ring Glow (Screen space hack based on min distance to origin)
+        float glow = 1.0 / (minR - 1.5);
+        glow = clamp(glow*0.05, 0.0, 1.0);
+        col += vec3(1.0, 0.2, 0.6) * glow * (hitBH ? 0.0 : 1.0);
+
+        gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  function initGL(){
+    if(!gl) return false;
+    
+    // Shader compilation
+    function createShader(gl, type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader, gl.COMPILE_STATUS)){
+        console.error(gl.getShaderInfoLog(shader));
+        gl.deleteShader(shader);
+        return null;
+      }
+      return shader;
+    }
+
+    const vs = createShader(gl, gl.VERTEX_SHADER, vsSource);
+    const fs = createShader(gl, gl.FRAGMENT_SHADER, fsSource);
+    if(!vs || !fs) return false;
+
+    program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program, gl.LINK_STATUS)){
+      console.error(gl.getProgramInfoLog(program));
+      return false;
+    }
+
+    // Buffers
+    const positions = new Float32Array([-1,-1, 1,-1, -1,1, 1,1]);
+    buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+
+    // Uniforms
+    locations.position = gl.getAttribLocation(program, 'position');
+    locations.resolution = gl.getUniformLocation(program, 'u_resolution');
+    locations.time = gl.getUniformLocation(program, 'u_time');
+    locations.spin = gl.getUniformLocation(program, 'u_spin');
+    locations.inc = gl.getUniformLocation(program, 'u_inc');
+    locations.azimuth = gl.getUniformLocation(program, 'u_azimuth');
+    locations.zoom = gl.getUniformLocation(program, 'u_zoom');
+    locations.acc = gl.getUniformLocation(program, 'u_acc');
+    locations.showDisk = gl.getUniformLocation(program, 'u_showDisk');
+
+    return true;
+  }
+
+  const glReady = initGL();
+
+  function renderGL(){
+    if(!gl || !glReady) return;
+    
+    gl.useProgram(program);
+    gl.enableVertexAttribArray(locations.position);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.vertexAttribPointer(locations.position, 2, gl.FLOAT, false, 0, 0);
+
+    gl.uniform2f(locations.resolution, canvasGL.width, canvasGL.height);
+    gl.uniform1f(locations.time, state.time);
+    gl.uniform1f(locations.spin, state.spin);
+    gl.uniform1f(locations.inc, state.inclinationDeg * Math.PI / 180);
+    gl.uniform1f(locations.azimuth, state.cameraAzimuth);
+    gl.uniform1f(locations.zoom, state.zoom);
+    gl.uniform1f(locations.acc, state.accretionRate);
+    gl.uniform1i(locations.showDisk, state.diskVisible ? 1 : 0);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // --- INTERACTION ---
+  let isDragging=false;
+  let lastX=0,lastY=0;
+  let lastDist=0;
+
+  function startDrag(x,y){
+    isDragging=true;
+    lastX=x;
+    lastY=y;
+  }
+  function updateDrag(x,y){
+    if(!isDragging) return;
+    const dx=x-lastX;
+    const dy=y-lastY;
+    lastX=x;
+    lastY=y;
+    state.cameraAzimuth+=dx*0.005;
+    state.inclinationDeg=clamp(state.inclinationDeg+dy*0.1,10,85);
+    document.getElementById('inc-slider').value=state.inclinationDeg.toFixed(0);
+    document.getElementById('inc-val').textContent=state.inclinationDeg.toFixed(0)+'°';
+  }
+  function endDrag(){ isDragging=false; }
+
+  // Input listeners attached to document to catch over WebGL canvas
+  document.addEventListener('mousedown',e=>{
+    if(e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON'){
+       startDrag(e.clientX,e.clientY);
+    }
+  });
+  document.addEventListener('mousemove',e=>{ updateDrag(e.clientX,e.clientY); });
+  document.addEventListener('mouseup',endDrag);
+
+  document.addEventListener('touchstart',e=>{
+    if(e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON'){
+      if(e.touches.length===1){
+        const t=e.touches[0];
+        startDrag(t.clientX,t.clientY);
+        lastDist=0;
+      }else if(e.touches.length===2){
+        const t0=e.touches[0];
+        const t1=e.touches[1];
+        lastDist=Math.hypot(t0.clientX-t1.clientX, t0.clientY-t1.clientY);
+      }
+    }
+  },{passive:false});
+
+  document.addEventListener('touchmove',e=>{
+    if(isDragging){
+      e.preventDefault();
+      if(e.touches.length===1){
+        const t=e.touches[0];
+        updateDrag(t.clientX,t.clientY);
+      }else if(e.touches.length===2){
+        const t0=e.touches[0];
+        const t1=e.touches[1];
+        const d=Math.hypot(t0.clientX-t1.clientX, t0.clientY-t1.clientY);
+        if(lastDist>0){
+          const delta=d-lastDist;
+          state.zoom=clamp(state.zoom+delta*0.003,0.7,1.6);
+          document.getElementById('zoom-slider').value=state.zoom.toFixed(2);
+          document.getElementById('zoom-val').textContent=state.zoom.toFixed(2)+'x';
+        }
+        lastDist=d;
+      }
+    }
+  },{passive:false});
+  document.addEventListener('touchend',e=>{ if(e.touches.length===0) endDrag(); },{passive:false});
+  
+  document.addEventListener('wheel',e=>{
+    const dir=e.deltaY>0?-1:1;
+    state.zoom=clamp(state.zoom+dir*0.05,0.7,1.6);
+    document.getElementById('zoom-slider').value=state.zoom.toFixed(2);
+    document.getElementById('zoom-val').textContent=state.zoom.toFixed(2)+'x';
+  },{passive:false});
+
+
+  // --- HUD WIRING ---
+  const spinSlider=document.getElementById('spin-slider');
+  const incSlider=document.getElementById('inc-slider');
+  const accSlider=document.getElementById('acc-slider');
+  const qualitySlider=document.getElementById('quality-slider');
+  const zoomSlider=document.getElementById('zoom-slider');
+  const autoToggle=document.getElementById('auto-toggle');
+  const metricToggle=document.getElementById('metric-toggle');
+  const audioToggle=document.getElementById('audio-toggle');
+  const modeSlice=document.getElementById('mode-slice');
+  const modeRay=document.getElementById('mode-ray');
+  const spinVal=document.getElementById('spin-val');
+  const incVal=document.getElementById('inc-val');
+  const accVal=document.getElementById('acc-val');
+  const qualityVal=document.getElementById('quality-val');
+  const zoomVal=document.getElementById('zoom-val');
+  const spinReadout=document.getElementById('spin-readout');
+  const hudPanel=document.getElementById('hud-panel');
+  const hudToggle=document.getElementById('hud-toggle-btn');
+  const chipGeom=document.getElementById('chip-geom');
+  const chipDisk=document.getElementById('chip-disk');
+  const chipRing=document.getElementById('chip-ring');
+  const chipAudio=document.getElementById('chip-audio');
+  const statusBanner=document.getElementById('status-banner');
+
+  spinSlider.addEventListener('input',()=>{
+    state.spin=parseFloat(spinSlider.value);
+    spinVal.textContent=state.spin.toFixed(2);
+    spinReadout.textContent='a = '+state.spin.toFixed(3);
+  });
+  incSlider.addEventListener('input',()=>{
+    state.inclinationDeg=parseFloat(incSlider.value);
+    incVal.textContent=state.inclinationDeg.toFixed(0)+'°';
+  });
+  accSlider.addEventListener('input',()=>{
+    state.accretionRate=parseFloat(accSlider.value);
+    accVal.textContent=state.accretionRate.toFixed(2);
+  });
+  qualitySlider.addEventListener('input',()=>{
+    state.quality=parseInt(qualitySlider.value,10);
+    qualityVal.textContent=state.quality===0?'Low':state.quality===1?'Med':'High';
+  });
+  zoomSlider.addEventListener('input',()=>{
+    state.zoom=parseFloat(zoomSlider.value);
+    zoomVal.textContent=state.zoom.toFixed(2)+'x';
+  });
+  autoToggle.addEventListener('change',()=>{ state.autoOrbit=autoToggle.checked; });
+  metricToggle.addEventListener('change',()=>{ state.metricVisible=metricToggle.checked; });
+  audioToggle.addEventListener('change',()=>{
+    state.audioEnabled=audioToggle.checked;
+    chipAudio.classList.toggle('off',!state.audioEnabled);
+    if(state.audioEnabled){ initAudio(); updateAudio(); }
+    else { if(audioCtx){ try{audioCtx.close();}catch(e){} } audioCtx=null; osc=null; gain=null; }
+  });
+  
+  modeSlice.addEventListener('change',()=>{
+    if(modeSlice.checked){
+      state.mode='slice';
+      statusBanner.innerHTML='<span>SYSTEM READY</span> 2D SLICE: EQUATORIAL DOPPLER MAP';
+      canvasGL.style.opacity = 0; // Hide GL
+      setTimeout(()=>{ if(state.mode==='slice') canvasGL.style.display='none'; }, 500); // Disable after fade
+      canvas2D.style.display = 'block';
+    }
+  });
+  modeRay.addEventListener('change',()=>{
+    if(modeRay.checked){
+      state.mode='ray';
+      statusBanner.innerHTML='<span>GPU ENGAGED</span> RAYTRACING: VOLUMETRIC KERR GEODESICS';
+      canvasGL.style.display = 'block';
+      setTimeout(()=>{ canvasGL.style.opacity = 1; }, 10);
+      // We don't hide canvas2D immediately to allow fade over
+    }
+  });
+
+  chipGeom.addEventListener('click',()=>{
+    state.geomVisible=!state.geomVisible;
+    chipGeom.classList.toggle('off',!state.geomVisible);
+  });
+  chipDisk.addEventListener('click',()=>{
+    state.diskVisible=!state.diskVisible;
+    chipDisk.classList.toggle('off',!state.diskVisible);
+  });
+  chipRing.addEventListener('click',()=>{
+    state.ringVisible=!state.ringVisible;
+    chipRing.classList.toggle('off',!state.ringVisible);
+  });
+  chipAudio.addEventListener('click',()=>{
+    state.audioEnabled=!state.audioEnabled;
+    chipAudio.classList.toggle('off',!state.audioEnabled);
+    audioToggle.checked=state.audioEnabled;
+  });
+  hudToggle.addEventListener('click',()=>{
+    const hidden=hudPanel.style.display==='none';
+    hudPanel.style.display=hidden?'block':'none';
+    hudToggle.textContent = hidden ? '/// TOGGLE HUD' : '/// ENABLE HUD';
+  });
+
+  // --- AUDIO (Existing) ---
+  let audioCtx=null,osc=null,gain=null;
+  function initAudio(){
+    if(audioCtx) return true;
+    try{
+      audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+      osc=audioCtx.createOscillator();
+      gain=audioCtx.createGain();
+      osc.type='sine';
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      gain.gain.value=0;
+      osc.start();
+      return true;
+    }catch(e){ return false; }
+  }
+  function updateAudio(){
+    if(!audioCtx||!gain||!state.audioEnabled) return;
+    const a=state.spin;
+    const base=40+120*a;
+    const inc=state.inclinationDeg*Math.PI/180;
+    const beat=10+50*Math.abs(Math.cos(inc));
+    const t=state.time;
+    const f=base+beat*Math.sin(t*1.7);
+    osc.frequency.setTargetAtTime(f,audioCtx.currentTime,0.08);
+    const horizon=kerrHorizons(a).rPlus;
+    const amp=clamp(0.18+0.35/(horizon*horizon),0.05,0.5);
+    gain.gain.setTargetAtTime(amp,audioCtx.currentTime,0.2);
+  }
+  ['touchstart','mousedown','keydown'].forEach(ev=>{
+    window.addEventListener(ev,()=>{
+      if(state.audioEnabled && !audioCtx){ if(initAudio()) updateAudio(); }
+    },{once:true});
+  });
+
+  // --- LOOP ---
+  let lastTs=performance.now();
+  function loop(now){
+    const dt=(now-lastTs)/1000;
+    lastTs=now;
+    state.time+=dt;
+    
+    if(state.autoOrbit){
+      const spinFactor=0.10+0.07*state.spin;
+      state.cameraAzimuth+=spinFactor*dt;
+    }
+    
+    if(state.mode==='slice'){
+      drawSlice(dt);
+    } else {
+      renderGL();
+    }
+    
+    if(state.audioEnabled) updateAudio();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+
+<script>
+// Hard override HUD toggle to defeat duplicate listeners from merged scripts
+(function(){
+  function setupHudToggle(){
+    var btn = document.getElementById('hud-toggle-btn');
+    var panel = document.getElementById('hud-panel');
+    if(!btn || !panel) return;
+    // Remove old listeners by cloning the node
+    var clone = btn.cloneNode(true);
+    btn.parentNode.replaceChild(clone, btn);
+    // Start with HUD hidden and explicit label
+    panel.style.display = 'none';
+    clone.textContent = '/// ENABLE HUD';
+    clone.addEventListener('click', function(){
+      var hidden = panel.style.display === 'none';
+      panel.style.display = hidden ? 'block' : 'none';
+      clone.textContent = hidden ? '/// TOGGLE HUD' : '/// ENABLE HUD';
+    });
+  }
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', setupHudToggle);
+  } else {
+    setupHudToggle();
+  }
+})();
+</script>
+</body>
+</html>
